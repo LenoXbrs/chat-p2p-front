@@ -1,0 +1,526 @@
+<!doctype html>
+<html lang="pt-br">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Chat P2P (Peer)</title>
+
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"/>
+  <script src="https://cdn.jsdelivr.net/npm/axios@1.7.9/dist/axios.min.js"></script>
+
+  <style>
+    #historyBox { height: 320px; overflow:auto; background:#0b1020; color:#e7e7e7; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .msg-out { color: #a8ffb0; }
+    .msg-in  { color: #cbd5ff; }
+    .msg-sys { color: #ffd28a; }
+
+    /* ====== Facebook-like chat widget ====== */
+    #chatWidgetBtn {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      z-index: 9999;
+    }
+    #chatWidgetPanel {
+      position: fixed;
+      right: 18px;
+      bottom: 72px;
+      width: 340px;
+      max-width: calc(100vw - 36px);
+      z-index: 9999;
+      display: none;
+    }
+    #chatWidgetPanel .card {
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    #peerListMini {
+      max-height: 140px;
+      overflow: auto;
+    }
+    #pmHistoryMini {
+      height: 170px;
+      overflow: auto;
+      background: #0b1020;
+      color: #e7e7e7;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      border-radius: 10px;
+      padding: 10px;
+    }
+    .peer-pill {
+      cursor: pointer;
+    }
+    .peer-pill.active {
+      border: 1px solid #0d6efd;
+      background: #e7f1ff;
+    }
+  </style>
+</head>
+
+<body class="bg-light">
+<div class="container py-4" style="max-width: 980px;">
+  <div class="d-flex align-items-center justify-content-between mb-3">
+    <h3 class="m-0">Chat P2P — Peer UI</h3>
+    <div class="d-flex gap-2 align-items-center">
+      <input id="apiBase" class="form-control form-control-sm" style="width:220px"
+             value="http://localhost:8088" />
+      <button class="btn btn-sm btn-outline-secondary" onclick="applyBase()">Usar API</button>
+    </div>
+  </div>
+
+  <div class="row g-3">
+    <!-- Login / Status -->
+    <div class="col-lg-4">
+      <div class="card shadow-sm">
+        <div class="card-body">
+          <h5 class="card-title">Login</h5>
+
+          <div class="mb-2">
+            <label class="form-label">Nome</label>
+            <input id="name" class="form-control" placeholder="ex: luis" />
+          </div>
+
+          <div class="d-flex gap-2">
+            <button class="btn btn-primary w-100" onclick="login()">Login</button>
+            <button class="btn btn-outline-danger w-100" onclick="logout()">Logout</button>
+          </div>
+
+          <hr/>
+
+          <h6>Status</h6>
+          <div class="small">
+            <div><b>API:</b> <span id="apiLabel">http://localhost:8088</span></div>
+            <div><b>Rodando:</b> <span id="running">-</span></div>
+            <div><b>Nome:</b> <span id="statusName">-</span></div>
+            <div><b>TCP Port:</b> <span id="tcpPort">-</span></div>
+            <div><b>Conexões:</b> <span id="connCount">-</span></div>
+          </div>
+
+          <button class="btn btn-sm btn-outline-primary mt-3" onclick="refreshAll()">Atualizar</button>
+        </div>
+      </div>
+
+      <!-- Connect manual -->
+      <div class="card shadow-sm mt-3">
+        <div class="card-body">
+          <h5 class="card-title">Conectar (manual)</h5>
+
+          <div class="mb-2">
+            <label class="form-label">Host</label>
+            <input id="host" class="form-control" value="localhost" />
+          </div>
+
+          <div class="mb-2">
+            <label class="form-label">Porta TCP do outro peer</label>
+            <input id="port" class="form-control" placeholder="ex: 52985" />
+          </div>
+
+          <button class="btn btn-success w-100" onclick="connect()">Conectar</button>
+
+          <div class="mt-2 small text-muted">
+            Dica: pegue a porta TCP do outro peer em <code>/peer/status</code>.
+          </div>
+        </div>
+      </div>
+
+      <!-- Discovery peers -->
+      <div class="card shadow-sm mt-3">
+        <div class="card-body">
+          <div class="d-flex justify-content-between align-items-center">
+            <h5 class="card-title m-0">Peers descobertos</h5>
+            <button class="btn btn-sm btn-outline-primary" onclick="loadPeers()">Atualizar</button>
+          </div>
+
+          <div class="small text-muted mt-2">
+            Lista gerada pelo endpoint <code>/peer/peers</code> (descoberta automática).
+          </div>
+
+          <div id="peersBox" class="mt-3"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Chat -->
+    <div class="col-lg-8">
+      <div class="card shadow-sm">
+        <div class="card-body">
+          <div class="d-flex justify-content-between align-items-center">
+            <h5 class="card-title m-0">Histórico</h5>
+            <div class="d-flex gap-2">
+              <button class="btn btn-sm btn-outline-secondary" onclick="toggleAuto()">Auto: <span id="autoFlag">ON</span></button>
+              <button class="btn btn-sm btn-outline-primary" onclick="loadHistory()">Recarregar</button>
+            </div>
+          </div>
+
+          <div id="historyBox" class="rounded p-3 mt-3"></div>
+
+          <hr/>
+
+          <div class="mb-2">
+            <label class="form-label">Mensagem</label>
+            <input id="msg" class="form-control" placeholder="digite e aperte Enter" onkeydown="onEnter(event)" />
+          </div>
+
+          <button class="btn btn-primary w-100" onclick="sendMsg()">Enviar (broadcast)</button>
+
+          <div id="toast" class="mt-3 small"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ====== Chat widget (private message) ====== -->
+<button id="chatWidgetBtn" class="btn btn-primary rounded-pill shadow" onclick="toggleWidget()">
+  💬 Chat
+</button>
+
+<div id="chatWidgetPanel">
+  <div class="card shadow">
+    <div class="card-header d-flex justify-content-between align-items-center">
+      <b>Mensagens privadas</b>
+      <button class="btn btn-sm btn-outline-secondary" onclick="toggleWidget()">Fechar</button>
+    </div>
+
+    <div class="card-body">
+      <div class="d-flex justify-content-between align-items-center">
+        <div class="small text-muted">Peers:</div>
+        <button class="btn btn-sm btn-outline-primary" onclick="loadPeers(true)">Atualizar</button>
+      </div>
+
+      <div id="peerListMini" class="mt-2"></div>
+
+      <div class="mt-3 small text-muted">
+        Conversa (filtrada do <code>/peer/history</code>):
+      </div>
+
+      <div id="pmHistoryMini" class="mt-2"></div>
+
+      <div class="input-group mt-3">
+        <input id="pmText" class="form-control" placeholder="mensagem privada..." onkeydown="onEnterPM(event)" />
+        <button class="btn btn-success" onclick="sendPM()">Enviar</button>
+      </div>
+
+      <div class="small text-muted mt-2">
+        Seleciona um peer acima e envia. A mensagem fica registrada no histórico da sessão.
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  let API = "http://localhost:8088";
+  let auto = true;
+  let timer = null;
+
+  // discovery
+  let peersCache = [];
+  let selectedPeerId = null;
+
+  function applyBase() {
+    API = document.getElementById("apiBase").value.trim().replace(/\/$/, "");
+    document.getElementById("apiLabel").innerText = API;
+    toast("API base setada: " + API, "sys");
+    refreshAll();
+  }
+
+  function toast(msg, type="sys") {
+    const el = document.getElementById("toast");
+    el.className = "mt-3 small " + (type === "err" ? "text-danger" : "text-muted");
+    el.innerText = msg;
+  }
+
+  async function login() {
+    const name = document.getElementById("name").value.trim();
+    if (!name) return toast("Informe um nome.", "err");
+
+    try {
+      await axios.post(API + "/peer/login", { name });
+      toast("Logado como " + name);
+      await refreshAll();
+    } catch (e) {
+      toast(errMsg(e), "err");
+    }
+  }
+
+  async function logout() {
+    try {
+      await axios.post(API + "/peer/logout");
+      // limpa telas locais
+      document.getElementById("historyBox").innerHTML = "";
+      document.getElementById("pmHistoryMini").innerHTML = "";
+      peersCache = [];
+      selectedPeerId = null;
+      renderPeers();
+      renderPeersMini();
+      toast("Logout OK");
+      await refreshAll();
+    } catch (e) {
+      toast(errMsg(e), "err");
+    }
+  }
+
+  async function connect() {
+    const host = document.getElementById("host").value.trim();
+    const port = parseInt(document.getElementById("port").value.trim(), 10);
+    if (!host || !port) return toast("Informe host e porta TCP.", "err");
+
+    try {
+      await axios.post(API + "/peer/connect", { host, port });
+      toast("Conectado em " + host + ":" + port);
+      await refreshAll();
+    } catch (e) {
+      toast(errMsg(e), "err");
+    }
+  }
+
+  async function sendMsg() {
+    const text = document.getElementById("msg").value;
+    if (!text.trim()) return;
+
+    try {
+      await axios.post(API + "/peer/send", { text });
+      document.getElementById("msg").value = "";
+      await loadHistory(true);
+    } catch (e) {
+      toast(errMsg(e), "err");
+    }
+  }
+
+  function onEnter(ev) {
+    if (ev.key === "Enter") sendMsg();
+  }
+
+  async function refreshStatus() {
+    try {
+      const { data } = await axios.get(API + "/peer/status");
+      document.getElementById("running").innerText = data.running;
+      document.getElementById("statusName").innerText = data.name ?? "-";
+      document.getElementById("tcpPort").innerText = data.tcpPort ?? "-";
+      document.getElementById("connCount").innerText = data.connections ?? "-";
+    } catch (e) {
+      toast("Não consegui ler status. A API está no ar? " + errMsg(e), "err");
+    }
+  }
+
+  function formatLine(m) {
+    const when = new Date(m.timestamp).toLocaleTimeString();
+    const cls = m.outgoing ? "msg-out" : "msg-in";
+    const who = m.outgoing ? "Eu" : m.from;
+    return `<div class="${cls}">[${when}] <b>${escapeHtml(who)}</b>: ${escapeHtml(m.text)}</div>`;
+  }
+
+  async function loadHistory(keepScroll=false) {
+    try {
+      const box = document.getElementById("historyBox");
+      const atBottom = (box.scrollTop + box.clientHeight) >= (box.scrollHeight - 10);
+
+      const { data } = await axios.get(API + "/peer/history");
+      box.innerHTML = data.map(formatLine).join("");
+
+      if (keepScroll && atBottom) box.scrollTop = box.scrollHeight;
+      if (!keepScroll) box.scrollTop = box.scrollHeight;
+
+      // também atualiza o mini histórico privado, se o widget estiver aberto
+      if (document.getElementById("chatWidgetPanel").style.display === "block") {
+        renderPMMini(data);
+      }
+
+    } catch (e) {
+      toast(errMsg(e), "err");
+    }
+  }
+
+  async function refreshAll() {
+    await refreshStatus();
+    await loadHistory();
+    await loadPeers(); // já puxa peers também
+    ensureAuto();
+  }
+
+  function toggleAuto() {
+    auto = !auto;
+    document.getElementById("autoFlag").innerText = auto ? "ON" : "OFF";
+    ensureAuto();
+  }
+
+  function ensureAuto() {
+    if (timer) clearInterval(timer);
+    if (!auto) return;
+
+    timer = setInterval(async () => {
+      await refreshStatus();
+      await loadHistory(true);
+      await loadPeers(); // discovery atualiza junto
+    }, 1200);
+  }
+
+  // ====== Discovery peers UI ======
+
+  async function loadPeers(fromWidget=false) {
+    try {
+      const { data } = await axios.get(API + "/peer/peers");
+      peersCache = Array.isArray(data) ? data : [];
+      renderPeers();
+      renderPeersMini();
+
+      // se chamou do widget e não tem peer selecionado, seleciona o primeiro
+      if (fromWidget && !selectedPeerId && peersCache.length > 0) {
+        selectPeer(peersCache[0].id);
+      }
+    } catch (e) {
+      // se backend ainda não tiver /peer/peers, só não quebra a UI
+      peersCache = [];
+      renderPeers();
+      renderPeersMini();
+    }
+  }
+
+  function renderPeers() {
+    const box = document.getElementById("peersBox");
+    if (!peersCache.length) {
+      box.innerHTML = `<div class="text-muted small">Nenhum peer descoberto ainda.</div>`;
+      return;
+    }
+
+    box.innerHTML = peersCache.map(p => `
+      <div class="d-flex align-items-center justify-content-between border rounded p-2 mb-2 bg-white">
+        <div>
+          <div><b>${escapeHtml(p.name ?? "peer")}</b></div>
+          <div class="small text-muted">${escapeHtml(p.id)} (ip=${escapeHtml(p.ip)} tcp=${p.tcpPort})</div>
+        </div>
+        <button class="btn btn-sm btn-success" onclick="connectPeerId('${escapeAttr(p.ip)}', ${p.tcpPort})">
+          Conectar
+        </button>
+      </div>
+    `).join("");
+  }
+
+  async function connectPeerId(ip, tcpPort) {
+    try {
+      await axios.post(API + "/peer/connect", { host: ip, port: tcpPort });
+      toast("Conectado em " + ip + ":" + tcpPort);
+      await refreshStatus();
+    } catch (e) {
+      toast(errMsg(e), "err");
+    }
+  }
+
+  // ====== Widget private message ======
+
+  function toggleWidget() {
+    const panel = document.getElementById("chatWidgetPanel");
+    panel.style.display = (panel.style.display === "block") ? "none" : "block";
+    if (panel.style.display === "block") {
+      loadPeers(true);
+      loadHistory(true);
+    }
+  }
+
+  function renderPeersMini() {
+    const box = document.getElementById("peerListMini");
+    if (!peersCache.length) {
+      box.innerHTML = `<div class="text-muted small">Nenhum peer descoberto.</div>`;
+      return;
+    }
+
+    box.innerHTML = peersCache.map(p => {
+      const active = (p.id === selectedPeerId) ? "active" : "";
+      return `
+        <div class="peer-pill ${active} border rounded px-2 py-1 mb-2"
+             onclick="selectPeer('${escapeAttr(p.id)}')">
+          <div class="d-flex justify-content-between align-items-center">
+            <div>
+              <b>${escapeHtml(p.name ?? "peer")}</b>
+              <div class="small text-muted">${escapeHtml(p.id)}</div>
+            </div>
+            <button class="btn btn-sm btn-outline-success" onclick="event.stopPropagation(); connectPeerId('${escapeAttr(p.ip)}', ${p.tcpPort});">
+              Conectar
+            </button>
+          </div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  function selectPeer(id) {
+    selectedPeerId = id;
+    renderPeersMini();
+    // recarrega mini histórico filtrado
+    loadHistory(true);
+  }
+
+  function onEnterPM(ev) {
+    if (ev.key === "Enter") sendPM();
+  }
+
+  async function sendPM() {
+    const text = document.getElementById("pmText").value;
+    if (!text.trim()) return;
+    if (!selectedPeerId) return toast("Selecione um peer no widget.", "err");
+
+    try {
+      // endpoint que você vai criar no backend: POST /peer/pm
+      await axios.post(API + "/peer/pm", { peerId: selectedPeerId, text });
+
+      document.getElementById("pmText").value = "";
+      await loadHistory(true);
+    } catch (e) {
+      toast("PM falhou. Você criou o endpoint /peer/pm? " + errMsg(e), "err");
+    }
+  }
+
+  function renderPMMini(history) {
+    const box = document.getElementById("pmHistoryMini");
+    if (!selectedPeerId) {
+      box.innerHTML = `<div class="msg-sys">Selecione um peer para ver a conversa.</div>`;
+      return;
+    }
+
+    // Filtra só mensagens que tenham "[priv->peerId]" ou "[priv]" (do receiver)
+    const peerKey = `[priv->${selectedPeerId}]`;
+    const filtered = (history || []).filter(m => {
+      const t = (m.text || "");
+      return t.includes(peerKey) || t.startsWith("[priv]");
+    });
+
+    if (!filtered.length) {
+      box.innerHTML = `<div class="msg-sys">Sem mensagens privadas com este peer ainda.</div>`;
+      return;
+    }
+
+    box.innerHTML = filtered.map(m => {
+      const when = new Date(m.timestamp).toLocaleTimeString();
+      const cls = m.outgoing ? "msg-out" : "msg-in";
+      const who = m.outgoing ? "Eu" : (m.from || "peer");
+      return `<div class="${cls}">[${when}] <b>${escapeHtml(who)}</b>: ${escapeHtml(m.text)}</div>`;
+    }).join("");
+
+    box.scrollTop = box.scrollHeight;
+  }
+
+  // ====== helpers ======
+
+  function errMsg(e) {
+    const r = e?.response?.data;
+    if (!r) return e.message || "erro";
+    if (typeof r === "string") return r;
+    return r.message || r.error || JSON.stringify(r);
+  }
+
+  function escapeHtml(s) {
+    return String(s)
+      .replaceAll("&","&amp;").replaceAll("<","&lt;")
+      .replaceAll(">","&gt;").replaceAll('"',"&quot;")
+      .replaceAll("'","&#039;");
+  }
+
+  function escapeAttr(s) {
+    return String(s).replaceAll("'", "&#039;").replaceAll('"', "&quot;");
+  }
+
+  // init
+  applyBase();
+</script>
+</body>
+</html>
